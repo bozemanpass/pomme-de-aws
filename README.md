@@ -32,12 +32,60 @@ uv tool install .        # puts `pomme` on your PATH (re-run with --force after 
 
 ## AWS access (one time)
 
-1. In IAM, create a user (e.g. `pomme-de-aws`) with no console access. Add the inline policy in
-   [`iam-policy.json`](iam-policy.json). It allows creating resources only in us-west-2, and
-   stopping, terminating, releasing or deleting only resources tagged `pomme:managed=true`.
-2. Create an access key for that user, then: `aws configure --profile pomme` (region `us-west-2`).
-3. Check the Mac host quota: Service Quotas → Amazon EC2 → "Running Dedicated mac2 Hosts"
-   (`pomme init` prints it). It must be at least 1. Ask for an increase if not; approval can take a while.
+`pomme` uses its own IAM user, with permissions limited by [`iam-policy.json`](iam-policy.json).
+That policy allows creating resources only in us-west-2. It allows stopping, terminating,
+releasing or deleting only resources tagged `pomme:managed=true`, so the tool can't affect
+anything else in the account. (Using a different region? Edit `us-west-2` in the file first.)
+
+### 1. Create the IAM user (AWS web console)
+
+1. Sign in to the AWS console as someone allowed to manage IAM. Open **IAM** → **Users** →
+   **Create user**.
+2. User name: `pomme-de-aws`. Leave "Provide user access to the AWS Management Console"
+   **unchecked**. Click **Next**.
+3. On "Set permissions", don't attach anything. Click **Next**, then **Create user**.
+4. Open the new user. On the **Permissions** tab, choose **Add permissions** →
+   **Create inline policy**.
+5. In the policy editor, switch from **Visual** to **JSON**. Delete the placeholder text and paste
+   in the whole of `iam-policy.json` (`cat iam-policy.json`, copy from the first `{` to the last `}`).
+   Warnings about wildcards or conditions are advisory; carry on.
+6. Click **Next**, name the policy `pomme-de-aws`, then **Create policy**. The user's
+   permissions summary should now show **3 services**: EC2, STS and Service Quotas.
+7. On the user's **Security credentials** tab, choose **Create access key**. Pick the use case
+   **Command Line Interface (CLI)**, confirm, and click **Next** → **Create access key**. Keep the
+   page open: the secret key is shown only once.
+
+### 2. Store the key on this machine
+
+```sh
+aws configure --profile pomme
+#   AWS Access Key ID:     (from step 7)
+#   AWS Secret Access Key: (from step 7)
+#   Default region name:   us-west-2
+#   Default output format: json
+aws sts get-caller-identity --profile pomme    # should print .../user/pomme-de-aws
+```
+
+The key is stored in `~/.aws/credentials`. If it leaks, deactivate it on the same
+**Security credentials** tab.
+
+### Alternatively, with the AWS CLI
+
+If you already have CLI credentials that can manage IAM (an admin profile):
+
+```sh
+aws iam create-user --user-name pomme-de-aws
+aws iam put-user-policy --user-name pomme-de-aws --policy-name pomme-de-aws \
+    --policy-document file://iam-policy.json
+aws iam create-access-key --user-name pomme-de-aws   # then `aws configure --profile pomme` as above
+```
+
+### 3. Check the Mac host quota
+
+Open the console's **Service Quotas** → **AWS services** → **Amazon Elastic Compute Cloud (Amazon EC2)**,
+and search for "Running Dedicated mac2 Hosts" in us-west-2. (For other Mac types, search for the
+matching family, e.g. "mac2-m2pro".) `pomme init` also prints it. It must be at least 1. If it isn't,
+choose **Request increase at account level**; approval can take a day or more.
 
 ## First-time setup
 
