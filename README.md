@@ -153,7 +153,8 @@ parked image, so it comes back online after `pomme up`.
 - No physical iPhone can be attached to an EC2 Mac. Use it for builds, simulators, tests, and
   archive/TestFlight uploads; debug on a device with a local Mac.
 - Uses the default VPC of the region.
-- Mac host capacity sometimes runs out. `up` tries every zone in the region and tells you if none
-  has one.
+- Mac host capacity sometimes runs out, especially for the older and cheaper types. `up` tries every
+  zone in the region. `pomme up --retry 120` keeps trying every 5 minutes for 2 hours. Or try another
+  type, e.g. `--type mac2-m2.metal` or `--type mac-m4.metal`. A failed attempt costs nothing.
 - After an instance stops or terminates, AWS wipes the host before it can be used again. That
   can take an hour or more. `up` and `release --wait` wait for it.

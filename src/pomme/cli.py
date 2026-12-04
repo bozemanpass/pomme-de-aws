@@ -325,33 +325,50 @@ def cmd_allow_ip(ctx: Ctx, args) -> None:
 
 # ---------------------------------------------------------------- up
 
-def allocate_host(ctx: Ctx, instance_type: str, subnets: dict[str, str], assume_yes: bool) -> dict:
-    offered = ctx.ec2.describe_instance_type_offerings(
-        LocationType="availability-zone",
-        Filters=[{"Name": "instance-type", "Values": [instance_type]}])["InstanceTypeOfferings"]
-    zones = sorted(o["Location"] for o in offered if o["Location"] in subnets)
-    if not zones:
-        raise Fail(f"{instance_type} is not offered in any zone of {ctx.cfg['region']} with a default subnet.")
-    rate = ctx.hourly_rate(instance_type)
-    cost = f" (about ${rate * MIN_HOST_HOURS:.0f} minimum, then ~${rate:.2f}/hour)" if rate else ""
-    confirm(f"Allocate a {instance_type} Dedicated Host for {ctx.name!r}? Billing starts now and lasts at "
-            f"least {MIN_HOST_HOURS}h{cost}.", assume_yes)
-    errors = []
-    for az in zones:
-        try:
-            host_id = ctx.ec2.allocate_hosts(
-                AvailabilityZone=az, InstanceType=instance_type, Quantity=1, AutoPlacement="off",
-                TagSpecifications=[{"ResourceType": "dedicated-host", "Tags": ctx.tags()}])["HostIds"][0]
-            print(f"Allocated host {host_id} in {az}.")
-            return describe_host(ctx, host_id)
-        except ClientError as e:
-            code = e.response["Error"]["Code"]
-            if code in ("HostLimitExceeded", "DedicatedHostLimitExceeded"):
-                raise Fail(f"Host quota reached: {e.response['Error']['Message']}\n"
-                           "Ask for an increase in the Service Quotas console (EC2, 'Running Dedicated ... Hosts').")
-            errors.append(f"  {az}: {code}: {e.response['Error']['Message']}")
-    raise Fail("No zone had a host available right now:\n" + "\n".join(errors) +
-               "\nTry again later, or try another instance type or region.")
+def allocate_host(ctx: Ctx, instance_types: list[str], subnets: dict[str, str], assume_yes: bool,
+                  retry_minutes: int = 0) -> dict:
+    """Allocate a host of the first type (in order of preference) that any zone has capacity for."""
+    zones = {}
+    for itype in instance_types:
+        offered = ctx.ec2.describe_instance_type_offerings(
+            LocationType="availability-zone",
+            Filters=[{"Name": "instance-type", "Values": [itype]}])["InstanceTypeOfferings"]
+        zones[itype] = sorted(o["Location"] for o in offered if o["Location"] in subnets)
+        if not zones[itype]:
+            print(f"Note: {itype} is not offered in {ctx.cfg['region']}; skipping it.")
+    instance_types = [t for t in instance_types if zones[t]]
+    if not instance_types:
+        raise Fail(f"None of the requested types is offered in {ctx.cfg['region']}.")
+    costs = []
+    for itype in instance_types:
+        rate = ctx.hourly_rate(itype)
+        costs.append(f"{itype}" + (f" (about ${rate * MIN_HOST_HOURS:.0f} minimum, then ~${rate:.2f}/hour)"
+                                   if rate else ""))
+    confirm(f"Allocate a Dedicated Host for {ctx.name!r}, first available of: {', '.join(costs)}? "
+            f"Billing starts now and lasts at least {MIN_HOST_HOURS}h.", assume_yes)
+    deadline = time.monotonic() + retry_minutes * 60
+    while True:
+        errors = []
+        for itype in instance_types:
+            for az in zones[itype]:
+                try:
+                    host_id = ctx.ec2.allocate_hosts(
+                        AvailabilityZone=az, InstanceType=itype, Quantity=1, AutoPlacement="off",
+                        TagSpecifications=[{"ResourceType": "dedicated-host", "Tags": ctx.tags()}])["HostIds"][0]
+                    print(f"Allocated {itype} host {host_id} in {az}.", flush=True)
+                    return describe_host(ctx, host_id)
+                except ClientError as e:
+                    code = e.response["Error"]["Code"]
+                    if code in ("HostLimitExceeded", "DedicatedHostLimitExceeded"):
+                        errors.append(f"  {itype}: quota reached ({e.response['Error']['Message']})")
+                        break
+                    errors.append(f"  {itype} {az}: {code}: {e.response['Error']['Message']}")
+        if time.monotonic() >= deadline:
+            break
+        print(f"{fmt_time(now())}: no capacity for {', '.join(instance_types)}; retrying in 5 minutes.", flush=True)
+        time.sleep(300)
+    raise Fail("No host available:\n" + "\n".join(errors) +
+               "\nTry again later (pomme up --retry MINUTES keeps trying), or another --type or region.")
 
 
 def cmd_up(ctx: Ctx, args) -> None:
@@ -374,19 +391,21 @@ def cmd_up(ctx: Ctx, args) -> None:
         return
 
     hosts = [h for h in machine_hosts(ctx, ctx.name) if not h.get("Instances")]
-    instance_type = args.type or (hosts[0]["HostProperties"]["InstanceType"] if hosts else ctx.cfg["instance_type"])
-    hosts = [h for h in hosts if h["HostProperties"]["InstanceType"] == instance_type
-             and h["State"] in ("available", "pending")]
+    wanted = [t.strip() for t in (args.type or ctx.cfg["instance_type"]).split(",") if t.strip()]
+    hosts = [h for h in hosts if h["State"] in ("available", "pending")
+             and (not args.type or h["HostProperties"]["InstanceType"] in wanted)]
     if hosts:
         host = hosts[0]
-        print(f"Reusing host {host['HostId']} ({instance_type}, {host['AvailabilityZone']}).")
+        print(f"Reusing host {host['HostId']} ({host['HostProperties']['InstanceType']}, "
+              f"{host['AvailabilityZone']}).")
         if host["State"] == "pending":
             print("The host is still being wiped after its last instance (normal; can take an hour or more).")
             host = poll("Waiting for host to become available",
                         lambda: (h := describe_host(ctx, host["HostId"]))["State"] == "available" and h,
                         timeout_s=3 * 3600, interval_s=60)
     else:
-        host = allocate_host(ctx, instance_type, subnets, args.yes)
+        host = allocate_host(ctx, wanted, subnets, args.yes, args.retry)
+    instance_type = host["HostProperties"]["InstanceType"]
 
     arch = instance_arch(ctx, instance_type)
     parked = [] if args.fresh else [i for i in machine_images(ctx, ctx.name) if i["State"] == "available"]
@@ -693,10 +712,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--add", action="store_true", help="add to the current list instead of replacing it")
 
     sp = add("up", cmd_up, "bring a machine up: reuse or allocate a host, restore the parked disk or start fresh")
-    sp.add_argument("--type", help="instance type for a newly allocated host (default from config)")
+    sp.add_argument("--type", help="instance type for a new host, or a comma-separated list in order of preference, "
+                                  "e.g. mac2.metal,mac2-m2.metal,mac-m4.metal (default from config)")
     sp.add_argument("--fresh", action="store_true", help="ignore parked images; start from AWS's macOS image")
     sp.add_argument("--volume-size", type=int, help="disk size in GB (can only grow)")
     sp.add_argument("-y", "--yes", action="store_true", help="don't ask before allocating a host")
+    sp.add_argument("--retry", type=int, default=0, metavar="MINUTES",
+                    help="if no zone has capacity, keep trying every 5 minutes for this long")
 
     add("status", cmd_status, "show hosts, instances, parked images, IPs and estimated cost")
 
