@@ -457,6 +457,13 @@ def wait_until_reachable(ctx: Ctx, instance_id: str) -> None:
             return False
 
     poll(f"Waiting for macOS to boot and accept SSH at {ip}", ssh_open, timeout_s=60 * 60)
+
+    # sshd starts before macOS has installed the key pair, so wait for a real login.
+    def ssh_login():
+        cmd = ssh_cmd(ctx, ip, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10") + ["true"]
+        return subprocess.run(cmd, capture_output=True).returncode == 0
+
+    poll("Waiting for the SSH key to be installed", ssh_login, timeout_s=20 * 60, interval_s=15)
     print(f"\nReady: {ip}\n  pomme ssh -m {ctx.name}\n  pomme vnc -m {ctx.name}   (after `pomme bootstrap`)")
 
 
