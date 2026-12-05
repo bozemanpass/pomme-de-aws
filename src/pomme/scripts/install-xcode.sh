@@ -15,6 +15,8 @@ find "$CACHE" -maxdepth 1 -name 'Xcode-*.xip' -size -100M -print -delete 2>/dev/
 
 echo "==> Installing Xcode ${VERSION:-(latest release)}. xcodes will ask for your Apple ID."
 echo "    (An 'OSStatus error' about saving the password to the keychain is harmless over SSH.)"
+echo "    Near the end it asks several times for the 'macOS User Password': that's the ec2-user"
+echo "    password set by 'pomme bootstrap'."
 if [ -n "$VERSION" ]; then
   xcodes install "$VERSION" --experimental-unxip --select --empty-trash
 else

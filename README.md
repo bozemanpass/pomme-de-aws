@@ -94,6 +94,7 @@ pomme init --profile pomme       # SSH key, security group (SSH from this networ
 pomme up                         # allocate an M1 host and start fresh macOS (15-30 min)
 pomme bootstrap                  # grow disk, Homebrew, xcodes, Screen Sharing, ec2-user password, auto-login
 pomme ssh -- sudo reboot         # so automatic login takes effect
+pomme display                    # 1920x1080 desktop for VNC instead of 1024x768 (or e.g. `pomme display 1600x900`)
 pomme xcode                      # Xcode + iOS Simulator; asks for your Apple ID and 2FA code
 pomme vnc                        # desktop over an SSH tunnel; then open Xcode → Settings → Accounts
 ```

@@ -659,6 +659,10 @@ def cmd_bootstrap(ctx: Ctx, args) -> None:
     run_remote_script(ctx, "bootstrap.sh", ["--no-password"] if args.no_password else [])
 
 
+def cmd_display(ctx: Ctx, args) -> None:
+    run_remote_script(ctx, "display.sh", [args.resolution])
+
+
 def cmd_xcode(ctx: Ctx, args) -> None:
     run_remote_script(ctx, "install-xcode.sh", [args.version] if args.version else [])
 
@@ -750,6 +754,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("bootstrap", cmd_bootstrap,
              "set up the Mac: grow disk, Homebrew, xcodes, Screen Sharing, password and auto-login")
     sp.add_argument("--no-password", action="store_true", help="skip setting the ec2-user password")
+
+    sp = add("display", cmd_display, "give the desktop (VNC) a bigger screen; run after bootstrap + reboot")
+    sp.add_argument("resolution", nargs="?", default="1920x1080", help="WIDTHxHEIGHT (default 1920x1080)")
 
     sp = add("xcode", cmd_xcode, "install Xcode and the iOS simulator (interactive: asks for your Apple ID)")
     sp.add_argument("version", nargs="?", help="Xcode version, e.g. 16.4 (default: latest release)")

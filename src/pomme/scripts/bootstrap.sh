@@ -55,4 +55,5 @@ fi
 
 step "Done"
 echo "Reboot once so automatic login takes effect:  pomme ssh -- sudo reboot"
-echo "Then install Xcode with:                       pomme xcode"
+echo "Then a bigger desktop for VNC:                 pomme display"
+echo "And install Xcode with:                        pomme xcode"
